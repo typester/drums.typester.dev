@@ -1,3 +1,4 @@
+import { useAuth } from "@clerk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, CopyPlusIcon, FlagIcon, HeartIcon, Link2Icon } from "lucide-react";
@@ -33,15 +34,18 @@ function PatternPage() {
   const step = usePlayhead(source);
   const [reportOpen, setReportOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const query = useQuery({ queryKey: ["pattern", id], queryFn: () => getPattern(id), retry: (n, e) => !(e instanceof ApiRequestError && e.status === 404) && n < 2 });
-  const mine = library.findByPublished(id);
+  const { isLoaded, userId } = useAuth();
+  // Keyed by the account, so signing in asks again whether it is yours.
+  const key = ["pattern", id, isLoaded ? (userId ?? null) : "loading"];
+  const query = useQuery({ queryKey: key, queryFn: () => getPattern(id), retry: (n, e) => !(e instanceof ApiRequestError && e.status === 404) && n < 2 });
+  const mine = query.data?.mine ?? false;
   useTitle(query.data?.name ?? null);
 
   const like = useMutation({
     mutationFn: (on: boolean) => setLike(id, on),
     onSuccess: (r) => {
       setLiked(id, r.liked);
-      qc.setQueryData(["pattern", id], (old: typeof query.data) => (old ? { ...old, likes: r.likes, liked: r.liked } : old));
+      qc.setQueryData(key, (old: typeof query.data) => (old ? { ...old, likes: r.likes, liked: r.liked } : old));
       void qc.invalidateQueries({ queryKey: ["patterns"] });
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not like it"),
@@ -58,9 +62,10 @@ function PatternPage() {
   });
 
   const unpublish = useMutation({
-    mutationFn: () => unpublishPattern(id, mine!.published!.ownerKey),
+    mutationFn: () => unpublishPattern(id),
     onSuccess: () => {
-      if (mine) library.put({ ...mine, published: undefined });
+      const local = library.findByPublished(id);
+      if (local) library.put({ ...local, published: undefined });
       void qc.invalidateQueries({ queryKey: ["patterns"] });
       toast.success("Unpublished. It is still in your library.");
       void navigate({ to: "/library" });
@@ -167,7 +172,7 @@ function PatternPage() {
           <Link2Icon />
           Copy link
         </Button>
-        {mine?.published ? (
+        {mine ? (
           <Button variant="outline" className="ml-auto" disabled={unpublish.isPending} onClick={() => unpublish.mutate()}>
             Unpublish
           </Button>

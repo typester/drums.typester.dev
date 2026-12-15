@@ -1,9 +1,20 @@
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
+/** People who publish. `id` is the Clerk user id; `name` is the one shown on this site. */
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  nameKey: text("name_key").notNull().unique(),
+  agreedAt: integer("agreed_at"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export const patterns = sqliteTable(
   "patterns",
   {
     id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
     name: text("name").notNull(),
     genre: text("genre").notNull(),
     bpm: integer("bpm").notNull(),
@@ -11,9 +22,6 @@ export const patterns = sqliteTable(
     bars: integer("bars").notNull(),
     rows: text("rows").notNull(),
     notes: text("notes").notNull().default(""),
-    author: text("author").notNull(),
-    ownerKeyHash: text("owner_key_hash").notNull(),
-    ipHash: text("ip_hash").notNull(),
     likes: integer("likes").notNull().default(0),
     reports: integer("reports").notNull().default(0),
     hidden: integer("hidden").notNull().default(0),
@@ -24,7 +32,7 @@ export const patterns = sqliteTable(
     index("patterns_new").on(t.hidden, t.createdAt),
     index("patterns_genre_new").on(t.hidden, t.genre, t.createdAt),
     index("patterns_popular").on(t.hidden, t.likes, t.createdAt),
-    index("patterns_ip_time").on(t.ipHash, t.createdAt),
+    index("patterns_user_time").on(t.userId, t.createdAt),
   ],
 );
 
@@ -50,3 +58,4 @@ export const reports = sqliteTable(
 );
 
 export type PatternRow = typeof patterns.$inferSelect;
+export type UserRow = typeof users.$inferSelect;

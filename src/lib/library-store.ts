@@ -16,9 +16,6 @@ const PREFS_KEY = "drumPatterns.ui.v1";
 
 export interface Published {
   id: string;
-  ownerKey: string;
-  genre: GenreId;
-  author: string;
   at: string;
 }
 
@@ -29,13 +26,14 @@ export interface LibraryPattern extends PatternBody {
   favorite: boolean;
   created: string;
   updated: string;
+  /** Needed to publish; set in the editor. */
+  genre?: GenreId;
   published?: Published;
 }
 
 export interface Prefs {
   filter: string;
   sort: "added" | "name";
-  author: string;
 }
 
 type Listener = () => void;
@@ -55,14 +53,15 @@ function isoOr(v: unknown, dflt: string): string {
 function cleanPublished(v: unknown): Published | undefined {
   if (!v || typeof v !== "object") return undefined;
   const p = v as Record<string, unknown>;
-  if (typeof p.id !== "string" || typeof p.ownerKey !== "string" || !isGenre(p.genre)) return undefined;
-  return {
-    id: p.id.slice(0, 40),
-    ownerKey: p.ownerKey.slice(0, 100),
-    genre: p.genre,
-    author: str(p.author, LIMITS.author),
-    at: isoOr(p.at, new Date().toISOString()),
-  };
+  if (typeof p.id !== "string" || !p.id) return undefined;
+  return { id: p.id.slice(0, 40), at: isoOr(p.at, new Date().toISOString()) };
+}
+
+/** The genre is the pattern's own; earlier, only the published copy had one. */
+function cleanGenre(r: Record<string, unknown>): GenreId | undefined {
+  if (isGenre(r.genre)) return r.genre;
+  const pub = r.published as Record<string, unknown> | undefined;
+  return pub && isGenre(pub.genre) ? pub.genre : undefined;
 }
 
 export function sanitizeLibraryPattern(raw: unknown): LibraryPattern | null {
@@ -83,6 +82,7 @@ export function sanitizeLibraryPattern(raw: unknown): LibraryPattern | null {
     favorite: r.favorite === true,
     created: isoOr(r.created, now),
     updated: isoOr(r.updated, now),
+    genre: cleanGenre(r),
     published: cleanPublished(r.published),
   };
 }
@@ -113,7 +113,7 @@ function examplePattern(): LibraryPattern {
 
 class LibraryStore {
   private patterns: LibraryPattern[] = [];
-  private prefs: Prefs = { filter: "all", sort: "added", author: "" };
+  private prefs: Prefs = { filter: "all", sort: "added" };
   private listeners = new Set<Listener>();
   private loaded = false;
   saveError: string | null = null;
@@ -126,7 +126,6 @@ class LibraryStore {
       if (p) {
         if (typeof p.filter === "string") this.prefs.filter = p.filter;
         if (p.sort === "name") this.prefs.sort = "name";
-        if (typeof p.author === "string") this.prefs.author = p.author.slice(0, LIMITS.author);
       }
     } catch {
       /* defaults */

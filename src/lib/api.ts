@@ -1,12 +1,4 @@
-import type {
-  LikeResult,
-  PatternPage,
-  PublicPattern,
-  PublishInput,
-  PublishRequest,
-  PublishResult,
-  Sort,
-} from "./api-types";
+import type { LikeResult, Me, MeInput, PatternDetail, PatternPage, PublicPattern, PublishInput, PublishResult, Sort } from "./api-types";
 
 export class ApiRequestError extends Error {
   constructor(
@@ -17,11 +9,21 @@ export class ApiRequestError extends Error {
   }
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
-  });
+type TokenGetter = () => Promise<string | null>;
+let getToken: TokenGetter = async () => null;
+
+/** Set from inside Clerk's provider (`ClerkTokenBridge`), so calls can carry the session token. */
+export function setTokenGetter(fn: TokenGetter) {
+  getToken = fn;
+}
+
+async function call<T>(path: string, init?: RequestInit & { auth?: boolean }): Promise<T> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (init?.auth) {
+    const token = await getToken();
+    if (token) headers.authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(path, { ...init, headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) } });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
     try {
@@ -46,26 +48,27 @@ export function listPatterns(params: { genre?: string; q?: string; sort: Sort; c
 }
 
 export function getPattern(id: string) {
-  return call<PublicPattern & { liked: boolean }>(`/api/patterns/${encodeURIComponent(id)}`);
+  return call<PatternDetail>(`/api/patterns/${encodeURIComponent(id)}`, { auth: true });
 }
 
-export function publishPattern(body: PublishRequest) {
-  return call<PublishResult>("/api/patterns", { method: "POST", body: JSON.stringify(body) });
+export function getMe() {
+  return call<Me>("/api/me", { auth: true });
 }
 
-export function updatePattern(id: string, ownerKey: string, body: PublishInput) {
-  return call<PublicPattern>(`/api/patterns/${encodeURIComponent(id)}`, {
-    method: "PUT",
-    headers: { "x-owner-key": ownerKey },
-    body: JSON.stringify(body),
-  });
+export function putMe(body: MeInput) {
+  return call<Me>("/api/me", { method: "PUT", body: JSON.stringify(body), auth: true });
 }
 
-export function unpublishPattern(id: string, ownerKey: string) {
-  return call<void>(`/api/patterns/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-    headers: { "x-owner-key": ownerKey },
-  });
+export function publishPattern(body: PublishInput) {
+  return call<PublishResult>("/api/patterns", { method: "POST", body: JSON.stringify(body), auth: true });
+}
+
+export function updatePattern(id: string, body: PublishInput) {
+  return call<PublicPattern>(`/api/patterns/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body), auth: true });
+}
+
+export function unpublishPattern(id: string) {
+  return call<void>(`/api/patterns/${encodeURIComponent(id)}`, { method: "DELETE", auth: true });
 }
 
 export function setLike(id: string, liked: boolean) {

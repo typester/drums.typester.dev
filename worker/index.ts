@@ -1,21 +1,14 @@
-import { and, desc, eq, gt, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono, type Context } from "hono";
-import type { LikeResult, PatternPage, PublicPattern, Sort } from "../src/lib/api-types";
+import type { LikeResult, Me, PatternDetail, PatternPage, PublicPattern, PublishResult, Sort } from "../src/lib/api-types";
 import { isGenre } from "../src/lib/genres";
-import { likes, patterns, reports, type PatternRow } from "./db/schema";
+import { userNameKey } from "../src/lib/user-name";
+import { verifyClerkUser, type User, type UserVerifier } from "./auth";
+import { likes, patterns, reports, users, type PatternRow } from "./db/schema";
 import { withPatternMeta } from "./og";
-import {
-  clientIp,
-  ipHash,
-  randomId,
-  randomKey,
-  sameHex,
-  sha256Hex,
-  verifyTurnstile,
-  type TurnstileVerifier,
-} from "./security";
-import { firstIssue, patternInput, publishInput, reportInput } from "./validate";
+import { clientIp, ipHash, randomId } from "./security";
+import { firstIssue, meInput, patternInput, reportInput } from "./validate";
 
 const PAGE = 50;
 const DAILY_PUBLISHES = 20;
@@ -25,7 +18,7 @@ const DAY = 24 * 60 * 60 * 1000;
 type AppEnv = { Bindings: Env };
 type Ctx = Context<AppEnv>;
 
-function toPublic(r: PatternRow): PublicPattern {
+function toPublic(r: PatternRow, author: string): PublicPattern {
   let rows = {};
   try {
     rows = JSON.parse(r.rows) as PublicPattern["rows"];
@@ -41,14 +34,14 @@ function toPublic(r: PatternRow): PublicPattern {
     bars: r.bars,
     rows,
     notes: r.notes,
-    author: r.author,
+    author,
     likes: r.likes,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
 }
 
-function fail(c: Ctx, status: 400 | 403 | 404 | 429, error: string) {
+function fail(c: Ctx, status: 400 | 401 | 403 | 404 | 409 | 429, error: string) {
   return c.json({ error }, status);
 }
 
@@ -78,12 +71,61 @@ async function readJson(c: Ctx): Promise<unknown> {
   }
 }
 
-export function createApp(deps: { verifyTurnstile: TurnstileVerifier } = { verifyTurnstile }) {
+/** A pattern with its author's current name: names live in `users`, so a rename shows everywhere at once. */
+function withAuthor(db: ReturnType<typeof drizzle>) {
+  return db.select({ p: patterns, author: users.name }).from(patterns).innerJoin(users, eq(users.id, patterns.userId));
+}
+
+export function createApp(deps: { verifyUser: UserVerifier } = { verifyUser: verifyClerkUser }) {
   const app = new Hono<AppEnv>();
 
   app.use("/api/*", async (c, next) => {
     await next();
     c.header("cache-control", "no-store");
+  });
+
+  async function requireUser(c: Ctx): Promise<User | Response> {
+    return (await deps.verifyUser(c.req.raw, c.env)) ?? fail(c, 401, "Sign in to do that");
+  }
+
+  app.get("/api/me", async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const [row] = await drizzle(c.env.DB).select().from(users).where(eq(users.id, user.id)).limit(1);
+    return c.json<Me>({ name: row?.name ?? null, agreed: !!row?.agreedAt });
+  });
+
+  app.put("/api/me", async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const { success } = await c.env.PUBLISH_LIMIT.limit({ key: user.id });
+    if (!success) return fail(c, 429, "Too many changes at once. Try again in a minute.");
+    const parsed = meInput.safeParse(await readJson(c));
+    if (!parsed.success) return fail(c, 400, firstIssue(parsed.error));
+    const { name, madeIt, cc0 } = parsed.data;
+    const db = drizzle(c.env.DB);
+    const [row] = await db.select().from(users).where(eq(users.id, user.id)).limit(1);
+    if (!row?.agreedAt && !(madeIt === true && cc0 === true)) return fail(c, 400, "Confirm both before you publish");
+    const key = userNameKey(name);
+    const [taken] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.nameKey, key), ne(users.id, user.id)))
+      .limit(1);
+    if (taken) return fail(c, 409, "That name is taken");
+    const now = Date.now();
+    const agreedAt = row?.agreedAt ?? now;
+    try {
+      await db
+        .insert(users)
+        .values({ id: user.id, name, nameKey: key, agreedAt, createdAt: now, updatedAt: now })
+        .onConflictDoUpdate({ target: users.id, set: { name, nameKey: key, agreedAt, updatedAt: now } });
+    } catch (e) {
+      // Someone took the name between the check and the write.
+      if (String(e).includes("UNIQUE")) return fail(c, 409, "That name is taken");
+      throw e;
+    }
+    return c.json<Me>({ name, agreed: true });
   });
 
   app.get("/api/patterns", async (c) => {
@@ -96,7 +138,7 @@ export function createApp(deps: { verifyTurnstile: TurnstileVerifier } = { verif
     if (genre && isGenre(genre)) conds.push(eq(patterns.genre, genre));
     if (q) {
       const p = likePattern(q);
-      conds.push(sql`(${patterns.name} LIKE ${p} ESCAPE '\\' OR ${patterns.author} LIKE ${p} ESCAPE '\\')`);
+      conds.push(sql`(${patterns.name} LIKE ${p} ESCAPE '\\' OR ${users.name} LIKE ${p} ESCAPE '\\')`);
     }
     if (cur) {
       const ca = Number(cur.c);
@@ -113,14 +155,12 @@ export function createApp(deps: { verifyTurnstile: TurnstileVerifier } = { verif
       sort === "popular"
         ? [desc(patterns.likes), desc(patterns.createdAt), desc(patterns.id)]
         : [desc(patterns.createdAt), desc(patterns.id)];
-    const rows = await db
-      .select()
-      .from(patterns)
+    const rows = await withAuthor(db)
       .where(and(...conds))
       .orderBy(...order)
       .limit(PAGE + 1);
-    const items = rows.slice(0, PAGE).map(toPublic);
-    const last = rows.length > PAGE ? rows[PAGE - 1] : null;
+    const items = rows.slice(0, PAGE).map((r) => toPublic(r.p, r.author));
+    const last = rows.length > PAGE ? rows[PAGE - 1].p : null;
     const next = last
       ? encodeCursor(sort === "popular" ? { l: last.likes, c: last.createdAt, i: last.id } : { c: last.createdAt, i: last.id })
       : null;
@@ -130,9 +170,7 @@ export function createApp(deps: { verifyTurnstile: TurnstileVerifier } = { verif
   app.get("/api/patterns/:id", async (c) => {
     const db = drizzle(c.env.DB);
     const id = c.req.param("id");
-    const [row] = await db
-      .select()
-      .from(patterns)
+    const [row] = await withAuthor(db)
       .where(and(eq(patterns.id, id), eq(patterns.hidden, 0)))
       .limit(1);
     if (!row) return fail(c, 404, "This pattern isn't here (it may have been taken down)");
@@ -142,34 +180,31 @@ export function createApp(deps: { verifyTurnstile: TurnstileVerifier } = { verif
       .from(likes)
       .where(and(eq(likes.patternId, id), eq(likes.voterHash, voter)))
       .limit(1);
-    return c.json({ ...toPublic(row), liked: !!liked });
+    const user = c.req.header("authorization") ? await deps.verifyUser(c.req.raw, c.env) : null;
+    return c.json<PatternDetail>({ ...toPublic(row.p, row.author), liked: !!liked, mine: user?.id === row.p.userId });
   });
 
   app.post("/api/patterns", async (c) => {
-    const ip = clientIp(c.req.raw);
-    const ipH = await ipHash(ip, c.env.IP_SALT);
-    const { success } = await c.env.PUBLISH_LIMIT.limit({ key: ipH });
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const { success } = await c.env.PUBLISH_LIMIT.limit({ key: user.id });
     if (!success) return fail(c, 429, "Too many patterns at once. Try again in a minute.");
-    const body = await readJson(c);
-    const confirm = publishInput.safeParse(body);
-    if (!confirm.success) return fail(c, 400, firstIssue(confirm.error));
-    const input = patternInput.safeParse(body);
-    if (!input.success) return fail(c, 400, firstIssue(input.error));
     const db = drizzle(c.env.DB);
+    const [me] = await db.select({ agreedAt: users.agreedAt }).from(users).where(eq(users.id, user.id)).limit(1);
+    if (!me?.agreedAt) return fail(c, 403, "Choose your name before you publish");
+    const input = patternInput.safeParse(await readJson(c));
+    if (!input.success) return fail(c, 400, firstIssue(input.error));
     const now = Date.now();
     const [{ n }] = await db
       .select({ n: sql<number>`count(*)` })
       .from(patterns)
-      .where(and(eq(patterns.ipHash, ipH), gt(patterns.createdAt, now - DAY)));
+      .where(and(eq(patterns.userId, user.id), gt(patterns.createdAt, now - DAY)));
     if (n >= DAILY_PUBLISHES) return fail(c, 429, "That's the most patterns for one day. Try again tomorrow.");
-    if (!(await deps.verifyTurnstile(c.env.TURNSTILE_SECRET, confirm.data.turnstileToken, ip))) {
-      return fail(c, 403, "The human check failed. Try it again.");
-    }
     const v = input.data;
-    const ownerKey = randomKey();
     const id = randomId();
     await db.insert(patterns).values({
       id,
+      userId: user.id,
       name: v.name,
       genre: v.genre,
       bpm: v.bpm,
@@ -177,29 +212,26 @@ export function createApp(deps: { verifyTurnstile: TurnstileVerifier } = { verif
       bars: v.bars,
       rows: JSON.stringify(v.rows),
       notes: v.notes,
-      author: v.author,
-      ownerKeyHash: await sha256Hex(ownerKey),
-      ipHash: ipH,
       createdAt: now,
       updatedAt: now,
     });
-    return c.json({ id, ownerKey }, 201);
+    return c.json<PublishResult>({ id }, 201);
   });
 
-  async function ownedRow(c: Ctx): Promise<PatternRow | Response> {
-    const key = c.req.header("x-owner-key") ?? "";
+  async function ownedRow(c: Ctx, user: User): Promise<PatternRow | Response> {
     const db = drizzle(c.env.DB);
     const [row] = await db.select().from(patterns).where(eq(patterns.id, c.req.param("id") ?? "")).limit(1);
     if (!row) return fail(c, 404, "This pattern isn't here");
-    if (!key || !sameHex(await sha256Hex(key), row.ownerKeyHash)) return fail(c, 403, "Only the one who published it can change it");
+    if (row.userId !== user.id) return fail(c, 403, "Only the one who published it can change it");
     return row;
   }
 
   app.put("/api/patterns/:id", async (c) => {
-    const ipH = await ipHash(clientIp(c.req.raw), c.env.IP_SALT);
-    const { success } = await c.env.PUBLISH_LIMIT.limit({ key: ipH });
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const { success } = await c.env.PUBLISH_LIMIT.limit({ key: user.id });
     if (!success) return fail(c, 429, "Too many changes at once. Try again in a minute.");
-    const row = await ownedRow(c);
+    const row = await ownedRow(c, user);
     if (row instanceof Response) return row;
     const input = patternInput.safeParse(await readJson(c));
     if (!input.success) return fail(c, 400, firstIssue(input.error));
@@ -215,16 +247,18 @@ export function createApp(deps: { verifyTurnstile: TurnstileVerifier } = { verif
         bars: v.bars,
         rows: JSON.stringify(v.rows),
         notes: v.notes,
-        author: v.author,
         updatedAt: Date.now(),
       })
       .where(eq(patterns.id, row.id))
       .returning();
-    return c.json(toPublic(updated));
+    const [me] = await db.select({ name: users.name }).from(users).where(eq(users.id, user.id)).limit(1);
+    return c.json(toPublic(updated, me?.name ?? ""));
   });
 
   app.delete("/api/patterns/:id", async (c) => {
-    const row = await ownedRow(c);
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const row = await ownedRow(c, user);
     if (row instanceof Response) return row;
     const db = drizzle(c.env.DB);
     await db.batch([
@@ -289,14 +323,11 @@ export function createApp(deps: { verifyTurnstile: TurnstileVerifier } = { verif
 
   app.get("/p/:id", async (c) => {
     const page = await c.env.ASSETS.fetch(new Request(new URL("/", c.req.url), c.req.raw));
-    const db = drizzle(c.env.DB);
-    const [row] = await db
-      .select()
-      .from(patterns)
+    const [row] = await withAuthor(drizzle(c.env.DB))
       .where(and(eq(patterns.id, c.req.param("id")), eq(patterns.hidden, 0)))
       .limit(1);
     if (!row) return page;
-    return withPatternMeta(page, { name: row.name, genre: row.genre, bpm: row.bpm, author: row.author, url: c.req.url });
+    return withPatternMeta(page, { name: row.p.name, genre: row.p.genre, bpm: row.p.bpm, author: row.author, url: c.req.url });
   });
 
   return app;

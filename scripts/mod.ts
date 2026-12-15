@@ -32,7 +32,7 @@ function needId(): string {
 switch (cmd) {
   case "reported": {
     const rows = sql(
-      "SELECT id, name, author, genre, reports, hidden, datetime(created_at / 1000, 'unixepoch') AS created FROM patterns WHERE reports > 0 OR hidden = 1 ORDER BY hidden DESC, reports DESC",
+      "SELECT p.id, p.name, u.name AS author, p.genre, p.reports, p.hidden, datetime(p.created_at / 1000, 'unixepoch') AS created FROM patterns p JOIN users u ON u.id = p.user_id WHERE p.reports > 0 OR p.hidden = 1 ORDER BY p.hidden DESC, p.reports DESC",
     );
     if (!rows.length) console.log("Nothing reported.");
     for (const r of rows) {

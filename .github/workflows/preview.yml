@@ -33,17 +33,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: secrets
-        # Turnstile's test secret, so the human check always passes; a new salt each run, as previews' data is throwaway.
+        # A new salt each run, as previews' data is throwaway.
         run: |
-          jq -n --arg salt "$(openssl rand -hex 32)" \
-            '{TURNSTILE_SECRET: "1x0000000000000000000000000000000AA", IP_SALT: $salt}' > "$RUNNER_TEMP/secrets.json"
+          jq -n --arg salt "$(openssl rand -hex 32)" '{IP_SALT: $salt}' > "$RUNNER_TEMP/secrets.json"
       - name: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # Cloudflare's test key, to match the test secret.
-          VITE_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
-        run: npx cf previews deploy --preview-name "$PREVIEW" --secrets-file "$RUNNER_TEMP/secrets.json" > "$RUNNER_TEMP/preview.json"
+        # Previews live on workers.dev, where only Clerk's development instance works: build with its key.
+        run: |
+          export $(grep '^VITE_CLERK_PUBLISHABLE_KEY=' .env.development)
+          npx cf previews deploy --preview-name "$PREVIEW" --secrets-file "$RUNNER_TEMP/secrets.json" > "$RUNNER_TEMP/preview.json"
       - name: comment
         env:
           GH_TOKEN: ${{ github.token }}

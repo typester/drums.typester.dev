@@ -23,10 +23,15 @@ export interface PatternPage {
   next: string | null;
 }
 
+export interface PatternDetail extends PublicPattern {
+  liked: boolean;
+  /** The signed-in account published it. */
+  mine: boolean;
+}
+
 export interface PublishInput {
   name: string;
   genre: GenreId;
-  author: string;
   notes: string;
   bpm: number;
   swing: number;
@@ -34,15 +39,20 @@ export interface PublishInput {
   rows: Rows;
 }
 
-export interface PublishRequest extends PublishInput {
-  madeIt: true;
-  cc0: true;
-  turnstileToken: string;
-}
-
 export interface PublishResult {
   id: string;
-  ownerKey: string;
+}
+
+/** The signed-in account: no name until it has chosen one, which is also when it agrees to the rules. */
+export interface Me {
+  name: string | null;
+  agreed: boolean;
+}
+
+export interface MeInput {
+  name: string;
+  madeIt?: true;
+  cc0?: true;
 }
 
 export interface LikeResult {

@@ -64,7 +64,6 @@ export interface PatternBody {
 
 export const LIMITS = {
   name: 60,
-  author: 30,
   notes: 300,
   section: 60,
   source: 200,

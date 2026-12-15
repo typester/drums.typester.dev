@@ -1,4 +1,10 @@
+import { Show, SignInButton, UserButton } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
+import { PencilIcon } from "lucide-react";
+import { useState } from "react";
+import { NameDialog } from "@/components/name-dialog";
+import { Button } from "@/components/ui/button";
+import { useMe } from "@/lib/account";
 import { cn } from "@/lib/utils";
 
 function Logo() {
@@ -25,6 +31,8 @@ const nav = [
 ] as const;
 
 export function AppHeader() {
+  const me = useMe();
+  const [nameOpen, setNameOpen] = useState(false);
   return (
     <header className="sticky top-0 z-20 border-b bg-background/90 backdrop-blur">
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:gap-6 sm:px-6">
@@ -47,7 +55,26 @@ export function AppHeader() {
             </Link>
           ))}
         </nav>
+        <div className="ml-auto flex items-center gap-2.5">
+          <Show when="signed-out">
+            <SignInButton mode="modal">
+              <Button variant="outline" size="sm">
+                Sign in
+              </Button>
+            </SignInButton>
+          </Show>
+          <Show when="signed-in">
+            {me.data?.name && <span className="hidden text-sm text-muted-foreground sm:inline">{me.data.name}</span>}
+            {/* Clerk takes the menu items once, when the button mounts: they can't wait for the account to load. */}
+            <UserButton>
+              <UserButton.MenuItems>
+                <UserButton.Action label="Your name" labelIcon={<PencilIcon className="size-4" />} onClick={() => setNameOpen(true)} />
+              </UserButton.MenuItems>
+            </UserButton>
+          </Show>
+        </div>
       </div>
+      {nameOpen && me.data && <NameDialog onOpenChange={setNameOpen} />}
     </header>
   );
 }

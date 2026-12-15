@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GENRE_IDS } from "../src/lib/genres";
 import { LIMITS, MAX_BARS, cleanRows, containsUrl, hasHits, type Rows } from "../src/lib/pattern";
+import { userNameProblem } from "../src/lib/user-name";
 
 const noUrl = (label: string) => (s: string) => !containsUrl(s) || `${label} can't contain a link`;
 
@@ -31,7 +32,6 @@ export const patternInput = z
   .object({
     name: text("The name", 1, LIMITS.name),
     genre: z.enum(GENRE_IDS as [string, ...string[]], { error: "Pick a genre" }),
-    author: text("Your name", 1, LIMITS.author),
     notes,
     bpm: z.number().int().min(LIMITS.bpmMin).max(LIMITS.bpmMax),
     swing: z.number().int().min(0).max(100),
@@ -47,13 +47,18 @@ export const patternInput = z
     return { ...v, rows };
   });
 
-export const publishInput = z
-  .object({
-    madeIt: z.literal(true, { error: "Confirm that you made this pattern" }),
-    cc0: z.literal(true, { error: "Confirm that anyone may use it (CC0)" }),
-    turnstileToken: z.string().min(1, "The human check is missing").max(2048),
-  })
-  .passthrough();
+/** Choosing a name the first time takes both confirmations; renaming later takes the name alone. */
+export const meInput = z.object({
+  name: z
+    .string()
+    .trim()
+    .superRefine((s, ctx) => {
+      const problem = userNameProblem(s);
+      if (problem) ctx.addIssue({ code: "custom", message: `${problem} in your name` });
+    }),
+  madeIt: z.boolean().optional(),
+  cc0: z.boolean().optional(),
+});
 
 export const reportInput = z.object({
   reason: z.string().max(200).default(""),

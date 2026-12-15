@@ -1,3 +1,5 @@
+import { useAuth, useClerk } from "@clerk/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { GlobeIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -21,10 +23,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PatternGrid, type Tool } from "@/components/pattern-grid";
 import { PlayButton } from "@/components/play-button";
-import { PublishDialog } from "@/components/publish-dialog";
+import { NameDialog } from "@/components/name-dialog";
 import { SkiffKeys } from "@/components/skiff-keys";
-import { unpublishPattern, updatePattern } from "@/lib/api";
-import { genreLabel } from "@/lib/genres";
+import { meKey, useMe } from "@/lib/account";
+import { getMe, publishPattern, unpublishPattern, updatePattern } from "@/lib/api";
+import type { PublishInput } from "@/lib/api-types";
+import { GENRES, type GenreId, genreLabel } from "@/lib/genres";
 import { type LibraryPattern, library, useLibrary } from "@/lib/library-store";
 import {
   type Cell,
@@ -45,6 +49,7 @@ import { cn } from "@/lib/utils";
 
 interface Draft {
   name: string;
+  genre: GenreId | "";
   section: string;
   source: string;
   notes: string;
@@ -55,11 +60,13 @@ interface Draft {
 }
 
 const barItems = [1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }));
+const genreItems = GENRES.map((g) => ({ value: g.id, label: g.label }));
 const SOURCE = "editor";
 
 function toDraft(p: LibraryPattern): Draft {
   return {
     name: p.name === "Untitled" && !p.created ? "" : p.name,
+    genre: p.genre ?? "",
     section: p.section,
     source: p.source,
     notes: p.notes,
@@ -70,8 +77,12 @@ function toDraft(p: LibraryPattern): Draft {
   };
 }
 
+function publicBody(p: LibraryPattern): PublishInput {
+  return { name: p.name, genre: p.genre ?? "other", notes: "", bpm: p.bpm, swing: p.swing, bars: p.bars, rows: p.rows };
+}
+
 function snapshot(d: Draft): string {
-  return JSON.stringify([d.name.trim(), d.section.trim(), d.source.trim(), d.notes.trim(), d.bpm, d.swing, d.bars, sparseRows(d.rows)]);
+  return JSON.stringify([d.name.trim(), d.genre, d.section.trim(), d.source.trim(), d.notes.trim(), d.bpm, d.swing, d.bars, sparseRows(d.rows)]);
 }
 
 export function PatternEditor({
@@ -98,8 +109,14 @@ export function PatternEditor({
   const qeFocused = useRef(false);
   const [confirm, setConfirm] = useState<null | "discard" | "delete" | "unpublish" | "shrink">(null);
   const [pendingBars, setPendingBars] = useState<number | null>(null);
-  const [publishOpen, setPublishOpen] = useState(false);
+  const [nameOpen, setNameOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { isSignedIn, userId } = useAuth();
+  const clerk = useClerk();
+  const me = useMe();
+  const queryClient = useQueryClient();
+  // Turned on while signed out: carried on once the sign-in finishes.
+  const [publishAfterSignIn, setPublishAfterSignIn] = useState(false);
   const playStep = usePlayhead(SOURCE);
   const dirty = snapshot(draft) !== baseline;
   const hits = INSTRUMENTS.some((i) => hasHits(draft.rows[i.key]));
@@ -164,6 +181,7 @@ export function PatternEditor({
     return {
       ...saved,
       name: draft.name.trim() || "Untitled",
+      genre: draft.genre || undefined,
       section: draft.section.trim(),
       source: draft.source.trim(),
       notes: draft.notes.trim(),
@@ -184,16 +202,7 @@ export function PatternEditor({
     }
     if (p.published && hits) {
       try {
-        await updatePattern(p.published.id, p.published.ownerKey, {
-          name: p.name,
-          genre: p.published.genre,
-          author: p.published.author,
-          notes: "",
-          bpm: p.bpm,
-          swing: p.swing,
-          bars: p.bars,
-          rows: p.rows,
-        });
+        await updatePattern(p.published.id, publicBody(p));
       } catch (e) {
         toast.error(`Saved here, but the public copy wasn't updated: ${e instanceof Error ? e.message : e}`);
       }
@@ -231,15 +240,53 @@ export function PatternEditor({
     onOpenPattern(copy);
   }
 
+  async function publishNow() {
+    const p = library.get(saved.id);
+    if (!p) return;
+    setBusy(true);
+    try {
+      const res = await publishPattern(publicBody(p));
+      library.put({ ...p, published: { id: res.id, at: new Date().toISOString() } });
+      toast.success("Published", {
+        action: { label: "Open", onClick: () => window.open(`/p/${res.id}`, "_blank") },
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not publish");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Signed in: publish right away once the account has its name, or ask for it (and the rules) the first time. */
+  async function publishOrAskName() {
+    const account = await queryClient.fetchQuery({ queryKey: meKey(userId), queryFn: getMe, staleTime: 60_000 });
+    if (account.agreed) await publishNow();
+    else setNameOpen(true);
+  }
+
+  useEffect(() => {
+    if (!publishAfterSignIn || !isSignedIn) return;
+    setPublishAfterSignIn(false);
+    void publishOrAskName();
+  }, [publishAfterSignIn, isSignedIn]);
+
   async function onPublicChange(on: boolean) {
-    if (on) {
-      const p = await save();
-      if (p) {
-        setBaseline(snapshot(draftRef.current));
-        setPublishOpen(true);
-      }
-    } else {
+    if (!on) {
       setConfirm("unpublish");
+      return;
+    }
+    if (!draftRef.current.genre) {
+      toast.error("Pick a genre first");
+      return;
+    }
+    const p = await save();
+    if (!p) return;
+    setBaseline(snapshot(draftRef.current));
+    if (isSignedIn) {
+      await publishOrAskName();
+    } else {
+      setPublishAfterSignIn(true);
+      clerk.openSignIn();
     }
   }
 
@@ -248,7 +295,7 @@ export function PatternEditor({
     if (!pub) return;
     setBusy(true);
     try {
-      await unpublishPattern(pub.id, pub.ownerKey);
+      await unpublishPattern(pub.id);
     } catch (e) {
       const status = (e as { status?: number }).status;
       if (status !== 404) {
@@ -270,7 +317,15 @@ export function PatternEditor({
   const published = saved.published;
 
   return (
-    <Dialog open onOpenChange={(o) => !o && requestClose()}>
+    <Dialog
+      open
+      onOpenChange={(o, details) => {
+        // Clerk's sign-in opens over the editor: a click or Escape there is Clerk's, and the editor stays to publish after it.
+        const clerkOpen = !!document.querySelector(".cl-modalBackdrop");
+        if (!o && clerkOpen && (details.reason === "outside-press" || details.reason === "escape-key")) return;
+        if (!o) requestClose();
+      }}
+    >
       <DialogContent className="max-h-[94vh] overflow-y-auto sm:max-w-[min(1140px,96vw)]" showCloseButton>
         <DialogHeader>
           <DialogTitle>{isNew ? "New pattern" : "Edit pattern"}</DialogTitle>
@@ -330,7 +385,21 @@ export function PatternEditor({
               </SelectContent>
             </Select>
           </Field>
-          <Field label="Notes" className="col-span-2 md:col-span-6">
+          <Field label="Genre">
+            <Select items={genreItems} value={draft.genre || null} onValueChange={(v) => set("genre", (v ?? "") as GenreId | "")}>
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="None" />
+              </SelectTrigger>
+              <SelectContent>
+                {genreItems.map((g) => (
+                  <SelectItem key={g.value} value={g.value}>
+                    {g.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Notes" className="col-span-2 md:col-span-5">
             <Input value={draft.notes} maxLength={LIMITS.libraryNotes} onChange={(e) => set("notes", e.target.value)} />
           </Field>
         </div>
@@ -414,7 +483,8 @@ export function PatternEditor({
             <div className="text-muted-foreground">
               {published ? (
                 <>
-                  Published as {genreLabel(published.genre)} by {published.author}.{" "}
+                  Published as {genreLabel(saved.genre ?? "other")}
+                  {me.data?.name ? ` by ${me.data.name}` : ""}.{" "}
                   <a className="underline" href={`/p/${published.id}`} target="_blank" rel="noopener">
                     Open it
                   </a>
@@ -483,7 +553,7 @@ export function PatternEditor({
                   if (what === "delete") {
                     if (saved.published) {
                       try {
-                        await unpublishPattern(saved.published.id, saved.published.ownerKey);
+                        await unpublishPattern(saved.published.id);
                       } catch (e) {
                         if ((e as { status?: number }).status !== 404) {
                           toast.error(e instanceof Error ? e.message : "Could not take the public copy down");
@@ -503,14 +573,7 @@ export function PatternEditor({
           </AlertDialogContent>
         </AlertDialog>
 
-        {publishOpen && (
-          <PublishDialog
-            pattern={library.get(saved.id) ?? saved}
-            open={publishOpen}
-            onOpenChange={setPublishOpen}
-            onPublished={() => undefined}
-          />
-        )}
+        {nameOpen && <NameDialog forPublish onOpenChange={setNameOpen} onSaved={() => void publishNow()} />}
       </DialogContent>
     </Dialog>
   );

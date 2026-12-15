@@ -34,14 +34,19 @@ function About() {
           </a>
           : anyone may play, copy, change and use it, for anything, without asking.
         </li>
-        <li>There are no accounts. The browser that published a pattern can update or unpublish it.</li>
+        <li>
+          Publishing needs an account: sign in with your email. The name you choose for this site is shown with your
+          patterns; you can change it from your account menu, and only one person can have a name.
+        </li>
+        <li>Browsing, playing, liking and your library need no account.</li>
         <li>Anyone can report a pattern; after a few reports it is hidden until it is looked at.</li>
       </ul>
 
       <h2 className="mt-8 text-lg font-semibold">Privacy</h2>
       <p className="mt-2 text-muted-foreground">
-        The site keeps a salted hash of your IP address with what you publish, like or report, to stop spam and double votes;
-        never the address itself. Page views are counted without cookies, by path only.
+        Accounts are handled by Clerk, which keeps your email address for signing in; this site keeps only your account's id
+        and the name you choose. For likes and reports it keeps a salted hash of your IP address, to stop double votes, never
+        the address itself. Page views are counted without cookies, by path only.
       </p>
 
       <h2 className="mt-8 text-lg font-semibold">The keys on Skiff</h2>
