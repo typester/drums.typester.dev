@@ -1,0 +1,45 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "drums",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-15",
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/p/*"]
+  },
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "drums",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ratelimits": [
+    { "name": "PUBLISH_LIMIT", "namespace_id": "4101", "simple": { "limit": 5, "period": 60 } },
+    { "name": "VOTE_LIMIT", "namespace_id": "4102", "simple": { "limit": 30, "period": 60 } }
+  ],
+  "routes": [{ "pattern": "drums.typester.dev", "custom_domain": true }],
+  "env": {
+    // Pull requests' previews: the drums-preview Worker, with a database of its own.
+    "preview": {
+      "routes": [],
+      "workers_dev": true,
+      "preview_urls": true,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "drums-preview",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "ratelimits": [
+        { "name": "PUBLISH_LIMIT", "namespace_id": "4201", "simple": { "limit": 5, "period": 60 } },
+        { "name": "VOTE_LIMIT", "namespace_id": "4202", "simple": { "limit": 30, "period": 60 } }
+      ]
+    }
+  }
+}

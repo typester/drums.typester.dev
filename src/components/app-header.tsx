@@ -1,0 +1,53 @@
+import { Link } from "@tanstack/react-router";
+import { cn } from "@/lib/utils";
+
+function Logo() {
+  return (
+    <svg viewBox="0 0 32 32" className="size-7" aria-hidden="true">
+      <rect width="32" height="32" rx="7" fill="#1b1f27" />
+      <rect x="5" y="6" width="5" height="5" rx="1.2" fill="#ff6b6b" />
+      <rect x="13.5" y="6" width="5" height="5" rx="1.2" fill="#2b313c" />
+      <rect x="22" y="6" width="5" height="5" rx="1.2" fill="#ff6b6b" />
+      <rect x="5" y="13.5" width="5" height="5" rx="1.2" fill="#2b313c" />
+      <rect x="13.5" y="13.5" width="5" height="5" rx="1.2" fill="#ffb54d" />
+      <rect x="22" y="13.5" width="5" height="5" rx="1.2" fill="#2b313c" />
+      <rect x="5" y="21" width="5" height="5" rx="1.2" fill="#4fc3f7" />
+      <rect x="13.5" y="21" width="5" height="5" rx="1.2" fill="#4fc3f7" />
+      <rect x="22" y="21" width="5" height="5" rx="1.2" fill="#4fc3f7" />
+    </svg>
+  );
+}
+
+const nav = [
+  { to: "/", label: "Browse" },
+  { to: "/library", label: "My library" },
+  { to: "/about", label: "About" },
+] as const;
+
+export function AppHeader() {
+  return (
+    <header className="sticky top-0 z-20 border-b bg-background/90 backdrop-blur">
+      <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:gap-6 sm:px-6">
+        <Link to="/" className="flex items-center gap-2.5 font-semibold tracking-tight">
+          <Logo />
+          <span className="hidden sm:inline">Drum Patterns</span>
+        </Link>
+        <nav className="flex items-center gap-1">
+          {nav.map((n) => (
+            <Link
+              key={n.to}
+              to={n.to}
+              activeOptions={{ exact: n.to === "/", includeSearch: false }}
+              className={cn(
+                "rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                "data-[status=active]:bg-secondary data-[status=active]:text-foreground",
+              )}
+            >
+              {n.label}
+            </Link>
+          ))}
+        </nav>
+      </div>
+    </header>
+  );
+}
