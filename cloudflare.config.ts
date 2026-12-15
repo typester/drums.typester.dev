@@ -1,11 +1,10 @@
 import { bindings, defineConfig } from "cf/config";
 
-// Set when the databases are created (publishing, step B).
-export const DB_ID = "00000000-0000-4000-8000-000000000000";
-export const PREVIEW_DB_ID = "00000000-0000-4000-8000-000000000001";
+export const DB_ID = "baa3b3d9-f143-405a-a212-c201d9e6ee16";
+export const PREVIEW_DB_ID = "628e07e6-8969-40c4-8c99-8a0e51068473";
 
 // Clerk's public keys (PEM) for checking session tokens. The development instance serves local runs, the tests and
-// the previews; the production instance, drums.typester.dev (set in step B).
+// the previews; the production instance, drums.typester.dev.
 const CLERK_DEV_JWT_KEY = `-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA7Ft8h+SrI/FCSzSojrm+
 nzRextmkey+5A0iooD1x7XgyhEha7c0bpTcJ9N68cCmKTbvyTFJEavg/akM47ANC
@@ -17,7 +16,17 @@ hpevQhssoB1IeNmnqNmUaZN0zVlh8aapRNhxiiCtwVXzdlJPs2Bk7bOy8+FRTgcU
 vKaTkq97Jxe9oP+TJbEM3nWXibODBuHIumC71KZJHJNkBNTE+TrEL6KnpRLAJ9Ge
 C4CebRaaa80dnvkYDNx8vFbtkWqVglvjWOIYO1gKuZrZAgMBAAE=
 -----END PUBLIC KEY-----`;
-const CLERK_PROD_JWT_KEY = "";
+const CLERK_PROD_JWT_KEY = `-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsrAp6jqChSUVaXAc6tIA
+pYJaIOq5cA50u2BN8Dy52dDTyXvD7oEOfvbSmOJCVP4im/hhX67FTN/M2MzSYGDC
+VQuB48kJ19eNoV+vxw0jF6LBE3IzpT0PsZea2+engKcHhEvs9AkRuVmgp53qZNY8
+jWobcFxVGnsa2qhCh5G8tTRfbPUaBHmphrcuH6CfsWI1HMFIueFrjWd77rkRKD1f
+CX7Ddj5te8zZiKjNyUTwmwtPXIA+DxUiaafKTyPcVC+lME4a3Lsuak+jp+40Vfkz
+/eT2d6O7/q/Z1vDvP5xKiIUtvgbZCzz6MzgZsIeO0/oe95Z7q57wguZIo0pnPUOm
+lprdkoclj0dVcp9jOmNMKxq0paSY+irL97rbFADnjML+SWgZ8eg3mNMPpiWLLLnf
+FIHX2CHhQ39/aT7ZSf8FGtH4CmoaeCxTIHHbNHuU+P4za8xgTFOgiYgUqe6Vs5eu
+TO56zhxNyCQctpOLP+NoRp92LAhTEuNeSa9TnXw75dXhAgMBAAE=
+-----END PUBLIC KEY-----`;
 
 export default defineConfig(({ isPreview, mode }) => ({
   worker: {
