@@ -1,6 +1,5 @@
 node_modules
-dist
-.wrangler
-.dev.vars
+.cloudflare
+.dev.vars*
 *.local
 .DS_Store

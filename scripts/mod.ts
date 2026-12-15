@@ -4,18 +4,21 @@
 //   npm run mod -- unhide <id>       show it again and forget its reports
 //   npm run mod -- delete <id>       delete it with its likes and reports
 import { execFileSync } from "node:child_process";
+import { DB_ID } from "../cloudflare.config.ts";
 
 const args = process.argv.slice(2);
 const local = args.includes("--local");
 const [cmd, id] = args.filter((a) => !a.startsWith("--"));
 
+// cf has no local `d1 query`, so both use `d1 raw`, which returns columns and rows.
 function sql(query: string): Record<string, unknown>[] {
-  const out = execFileSync("npx", ["wrangler", "d1", "execute", "DB", local ? "--local" : "--remote", "--json", "--command", query], {
+  const out = execFileSync("npx", ["cf", "d1", "raw", DB_ID, "--sql", query, ...(local ? ["--local"] : [])], {
     encoding: "utf8",
-    env: { ...process.env, WRANGLER_HIDE_BANNER: "true" },
   });
-  const parsed = JSON.parse(out) as { results: Record<string, unknown>[] }[];
-  return parsed.flatMap((r) => r.results ?? []);
+  const parsed = JSON.parse(out) as { results?: { columns: string[]; rows: unknown[][] } }[];
+  return parsed.flatMap(({ results }) =>
+    (results?.rows ?? []).map((row) => Object.fromEntries(results!.columns.map((c, i) => [c, row[i]]))),
+  );
 }
 
 function needId(): string {

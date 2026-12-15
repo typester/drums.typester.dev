@@ -4,7 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2022"],
-    "types": ["./worker/worker-configuration.d.ts"],
+    "types": ["./.cloudflare/types/index.d.ts"],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,

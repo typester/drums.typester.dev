@@ -13,6 +13,8 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    env:
+      CF_SEND_TELEMETRY: "false"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -21,4 +23,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # Validates the build without credentials.
+      - run: npx cf deploy --prebuilt --dry-run
       - run: npm test
