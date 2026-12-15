@@ -39,6 +39,7 @@ export function PlayButton({
       type="button"
       aria-label={playing ? "Stop" : "Play"}
       onClick={(e) => {
+        e.preventDefault();
         e.stopPropagation();
         player.toggle(source, get, muted);
       }}
