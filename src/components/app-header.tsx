@@ -65,10 +65,15 @@ export function AppHeader() {
           </Show>
           <Show when="signed-in">
             {me.data?.name && <span className="hidden text-sm text-muted-foreground sm:inline">{me.data.name}</span>}
-            {/* Clerk takes the menu items once, when the button mounts: they can't wait for the account to load. */}
-            <UserButton>
+            {/* Clerk takes the menu items once, when the button mounts: the name, once loaded or changed, mounts it again.
+                The menu is where a phone shows the name, as the header has no room for it. */}
+            <UserButton key={me.data?.name ?? ""}>
               <UserButton.MenuItems>
-                <UserButton.Action label="Your name" labelIcon={<PencilIcon className="size-4" />} onClick={() => setNameOpen(true)} />
+                <UserButton.Action
+                  label={me.data?.name ? `Your name: ${me.data.name}` : "Your name"}
+                  labelIcon={<PencilIcon className="size-4" />}
+                  onClick={() => setNameOpen(true)}
+                />
               </UserButton.MenuItems>
             </UserButton>
           </Show>

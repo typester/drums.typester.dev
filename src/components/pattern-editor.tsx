@@ -535,7 +535,7 @@ export function PatternEditor({
               <AlertDialogDescription>
                 {confirm === "discard" && "The changes to this pattern will be lost."}
                 {confirm === "delete" &&
-                  (published ? "It is published too: the public copy is taken down first." : "It is removed from this browser.")}
+                  (published ? "It is published too: the public copy is taken down first." : "It is removed from your library.")}
                 {confirm === "unpublish" && "It stays in your library; the public page and its likes go away."}
                 {confirm === "shrink" && "Fewer bars drop the steps after them."}
               </AlertDialogDescription>

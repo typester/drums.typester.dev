@@ -42,6 +42,7 @@ export default defineConfig(({ isPreview, mode }) => ({
       DB: bindings.d1({ id: isPreview ? PREVIEW_DB_ID : DB_ID }),
       PUBLISH_LIMIT: bindings.rateLimit({ namespace: isPreview ? "4201" : "4101", simple: { limit: 5, period: 60 } }),
       VOTE_LIMIT: bindings.rateLimit({ namespace: isPreview ? "4202" : "4102", simple: { limit: 30, period: 60 } }),
+      LIBRARY_LIMIT: bindings.rateLimit({ namespace: isPreview ? "4203" : "4103", simple: { limit: 60, period: 60 } }),
       CLERK_JWT_KEY: bindings.text(mode === "production" && !isPreview ? CLERK_PROD_JWT_KEY : CLERK_DEV_JWT_KEY),
       IP_SALT: bindings.secret(),
     },

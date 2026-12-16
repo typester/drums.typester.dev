@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GENRE_IDS } from "../src/lib/genres";
+import { LIBRARY_PUSH_MAX } from "../src/lib/library-pattern";
 import { LIMITS, MAX_BARS, cleanRows, containsUrl, hasHits, type Rows } from "../src/lib/pattern";
 import { userNameProblem } from "../src/lib/user-name";
 
@@ -62,6 +63,22 @@ export const meInput = z.object({
 
 export const reportInput = z.object({
   reason: z.string().max(200).default(""),
+});
+
+/** Changes to a signed-in library: each one the pattern as the browser has it now, or `deleted`. */
+export const libraryPush = z.object({
+  changes: z
+    .array(
+      z
+        .object({
+          id: z.string().min(1).max(64),
+          changedAt: z.number().int().nonnegative(),
+          deleted: z.literal(true).optional(),
+          pattern: z.record(z.string(), z.unknown()).optional(),
+        })
+        .refine((c) => !!(c.deleted || c.pattern), "A change needs the pattern or deleted"),
+    )
+    .max(LIBRARY_PUSH_MAX, `At most ${LIBRARY_PUSH_MAX} changes at once`),
 });
 
 export function firstIssue(e: z.ZodError): string {

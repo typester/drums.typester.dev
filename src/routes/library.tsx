@@ -1,5 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { DownloadIcon, PlusIcon, SearchIcon, UploadIcon } from "lucide-react";
+import {
+  CloudAlertIcon,
+  CloudCheckIcon,
+  CloudOffIcon,
+  DownloadIcon,
+  type LucideIcon,
+  MonitorIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  UploadIcon,
+} from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,7 +18,9 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LibraryCard } from "@/components/pattern-cards";
 import { PatternEditor } from "@/components/pattern-editor";
+import { LIBRARY_MAX } from "@/lib/library-pattern";
 import { type LibraryPattern, library, useLibrary } from "@/lib/library-store";
+import { type SyncStatus, useLibrarySync } from "@/lib/library-sync";
 import { useTitle } from "@/lib/use-title";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +33,29 @@ const sortItems = [
   { value: "added", label: "Added" },
   { value: "name", label: "Name" },
 ];
+
+const SYNC: Record<SyncStatus, { icon: LucideIcon; text: string; className?: string }> = {
+  local: { icon: MonitorIcon, text: "Only in this browser" },
+  syncing: { icon: RefreshCwIcon, text: "Syncing..." },
+  saved: { icon: CloudCheckIcon, text: "Saved to your account" },
+  waiting: { icon: CloudOffIcon, text: "Not saved to your account yet", className: "text-amber-300" },
+  full: {
+    icon: CloudAlertIcon,
+    text: `Your library is full (${LIBRARY_MAX.toLocaleString("en-US")} patterns)`,
+    className: "text-destructive",
+  },
+};
+
+function SyncLine() {
+  const status = useLibrarySync();
+  const { icon: Icon, text, className } = SYNC[status];
+  return (
+    <p className={cn("mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground", className)}>
+      <Icon className={cn("size-3.5 shrink-0", status === "syncing" && "animate-spin")} />
+      <span className="truncate">{text}</span>
+    </p>
+  );
+}
 
 function sectionOf(p: LibraryPattern) {
   return p.section || UNSORTED;
@@ -132,7 +168,10 @@ function Library() {
 
       <section className="min-w-0 flex-1 px-4 py-6 sm:px-6">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="mr-auto truncate text-xl font-semibold">{title}</h1>
+          <div className="mr-auto min-w-0">
+            <h1 className="truncate text-xl font-semibold">{title}</h1>
+            <SyncLine />
+          </div>
           <div className="relative w-full sm:w-56">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search" className="pl-8" />

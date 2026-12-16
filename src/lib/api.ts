@@ -1,4 +1,16 @@
-import type { LikeResult, Me, MeInput, PatternDetail, PatternPage, PublicPattern, PublishInput, PublishResult, Sort } from "./api-types";
+import type {
+  LibraryChangeInput,
+  LibraryPage,
+  LikeResult,
+  Me,
+  MeInput,
+  PatternDetail,
+  PatternPage,
+  PublicPattern,
+  PublishInput,
+  PublishResult,
+  Sort,
+} from "./api-types";
 
 export class ApiRequestError extends Error {
   constructor(
@@ -80,4 +92,12 @@ export function reportPattern(id: string, reason: string) {
     method: "POST",
     body: JSON.stringify({ reason }),
   });
+}
+
+export function pullLibrary(since: number) {
+  return call<LibraryPage>(`/api/library?since=${since}`, { auth: true });
+}
+
+export function pushLibrary(changes: LibraryChangeInput[]) {
+  return call<void>("/api/library", { method: "POST", body: JSON.stringify({ changes }), auth: true });
 }

@@ -1,14 +1,25 @@
-import { and, desc, eq, gt, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono, type Context } from "hono";
-import type { LikeResult, Me, PatternDetail, PatternPage, PublicPattern, PublishResult, Sort } from "../src/lib/api-types";
+import type {
+  LibraryChange,
+  LibraryPage,
+  LikeResult,
+  Me,
+  PatternDetail,
+  PatternPage,
+  PublicPattern,
+  PublishResult,
+  Sort,
+} from "../src/lib/api-types";
 import { isGenre } from "../src/lib/genres";
+import { LIBRARY_MAX, LIBRARY_MAX_ROWS, LIBRARY_PAGE, sanitizeLibraryPattern } from "../src/lib/library-pattern";
 import { userNameKey } from "../src/lib/user-name";
 import { verifyClerkUser, type User, type UserVerifier } from "./auth";
-import { likes, patterns, reports, users, type PatternRow } from "./db/schema";
+import { library, likes, patterns, reports, users, type LibraryRow, type PatternRow } from "./db/schema";
 import { withPatternMeta } from "./og";
 import { clientIp, ipHash, randomId } from "./security";
-import { firstIssue, meInput, patternInput, reportInput } from "./validate";
+import { firstIssue, libraryPush, meInput, patternInput, reportInput } from "./validate";
 
 const PAGE = 50;
 const DAILY_PUBLISHES = 20;
@@ -39,6 +50,17 @@ function toPublic(r: PatternRow, author: string): PublicPattern {
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
+}
+
+/** A row that can't be read is left out rather than sent as deleted, which would take it out of the browser. */
+function toLibraryChange(r: LibraryRow): LibraryChange | null {
+  if (r.deleted) return { id: r.id, pattern: null, changedAt: r.changedAt, rev: r.rev };
+  try {
+    const pattern = sanitizeLibraryPattern({ ...(JSON.parse(r.data) as object), id: r.id });
+    return pattern && { id: r.id, pattern, changedAt: r.changedAt, rev: r.rev };
+  } catch {
+    return null;
+  }
 }
 
 function fail(c: Ctx, status: 400 | 401 | 403 | 404 | 409 | 429, error: string) {
@@ -317,6 +339,93 @@ export function createApp(deps: { verifyUser: UserVerifier } = { verifyUser: ver
         .run();
     }
     return c.json({ ok: true });
+  });
+
+  app.get("/api/library", async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const { success } = await c.env.LIBRARY_LIMIT.limit({ key: user.id });
+    if (!success) return fail(c, 429, "Too many syncs at once. Try again in a minute.");
+    const since = Math.max(0, Math.floor(Number(c.req.query("since") ?? 0)) || 0);
+    const rows = await drizzle(c.env.DB)
+      .select()
+      .from(library)
+      .where(and(eq(library.userId, user.id), gt(library.rev, since)))
+      .orderBy(asc(library.rev))
+      .limit(LIBRARY_PAGE + 1);
+    const page = rows.slice(0, LIBRARY_PAGE);
+    return c.json<LibraryPage>({
+      changes: page.map(toLibraryChange).filter((ch): ch is LibraryChange => !!ch),
+      rev: page.length ? page[page.length - 1].rev : since,
+      more: rows.length > LIBRARY_PAGE,
+    });
+  });
+
+  app.post("/api/library", async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const { success } = await c.env.LIBRARY_LIMIT.limit({ key: user.id });
+    if (!success) return fail(c, 429, "Too many syncs at once. Try again in a minute.");
+    const parsed = libraryPush.safeParse(await readJson(c));
+    if (!parsed.success) return fail(c, 400, firstIssue(parsed.error));
+    // Each pattern's latest change; a time ahead of the Worker's clock counts as now, so it can't outlast later changes.
+    const now = Date.now();
+    const byId = new Map<string, { id: string; changedAt: number; deleted: boolean; data: string }>();
+    for (const ch of parsed.data.changes) {
+      const changedAt = Math.min(ch.changedAt, now);
+      const prev = byId.get(ch.id);
+      if (prev && prev.changedAt > changedAt) continue;
+      const deleted = !!ch.deleted;
+      const data = deleted ? "" : JSON.stringify(sanitizeLibraryPattern({ ...ch.pattern, id: ch.id }));
+      byId.set(ch.id, { id: ch.id, changedAt, deleted, data });
+    }
+    const changes = [...byId.values()];
+    const db = drizzle(c.env.DB);
+    const [counts] = await db
+      .select({ total: sql<number>`count(*)`, live: sql<number>`coalesce(sum(${library.deleted} = 0), 0)` })
+      .from(library)
+      .where(eq(library.userId, user.id));
+    const ids = JSON.stringify(changes.map((ch) => ch.id));
+    const existing = await db
+      .select({ id: library.id, deleted: library.deleted })
+      .from(library)
+      .where(and(eq(library.userId, user.id), sql`${library.id} IN (SELECT value FROM json_each(${ids}))`));
+    const wasLive = new Map(existing.map((r) => [r.id, r.deleted === 0]));
+    let { total, live } = counts;
+    for (const ch of changes) {
+      const was = wasLive.get(ch.id);
+      if (was === undefined) total++;
+      if (!ch.deleted && !was) live++;
+      if (ch.deleted && was) live--;
+    }
+    if (live > LIBRARY_MAX || total > LIBRARY_MAX_ROWS) {
+      return fail(c, 409, `Your library is full (${LIBRARY_MAX.toLocaleString("en-US")} patterns)`);
+    }
+    const upserts = changes.map((ch) =>
+      db
+        .insert(library)
+        .values({
+          userId: user.id,
+          id: ch.id,
+          data: ch.data,
+          deleted: ch.deleted ? 1 : 0,
+          changedAt: ch.changedAt,
+          rev: sql`(SELECT coalesce(max(${library.rev}), 0) + 1 FROM ${library} WHERE ${library.userId} = ${user.id})`,
+        })
+        .onConflictDoUpdate({
+          target: [library.userId, library.id],
+          set: {
+            data: sql`excluded.data`,
+            deleted: sql`excluded.deleted`,
+            changedAt: sql`excluded.changed_at`,
+            rev: sql`excluded.rev`,
+          },
+          setWhere: sql`excluded.changed_at > ${library.changedAt}`,
+        }),
+    );
+    const [first, ...rest] = upserts;
+    if (first) await db.batch([first, ...rest]);
+    return c.body(null, 204);
   });
 
   app.all("/api/*", (c) => fail(c, 404, "Not found"));

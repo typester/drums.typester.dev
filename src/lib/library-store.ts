@@ -1,34 +1,20 @@
 import { useSyncExternalStore } from "react";
-import { type GenreId, isGenre } from "./genres";
-import {
-  type PatternBody,
-  type Rows,
-  LIMITS,
-  MAX_BARS,
-  STEPS,
-  clampInt,
-  cleanRows,
-} from "./pattern";
+import type { LibraryChange, LibraryChangeInput } from "./api-types";
+import { type LibraryPattern, examplePattern, newId, sanitizeLibraryPattern } from "./library-pattern";
+import { type AccountLibrary, type Pending, applyRemote, moveIn, pendingChanges, settlePushed } from "./library-merge";
 
-/** The same key and format as the sandbox page, so its exports import as they are. */
+export type { LibraryPattern, Published } from "./library-pattern";
+
+/** This browser's own library, signed out: the same key and format as the sandbox page, so its exports import as they are. */
 const STORE_KEY = "drumPatterns.v1";
 const PREFS_KEY = "drumPatterns.ui.v1";
+/** The account whose library this browser showed last, so a reload shows it before Clerk has loaded. */
+const ACCOUNT_KEY = "drumPatterns.account";
+/** What this browser's own library held when it last moved into an account, kept in case. */
+const MOVED_KEY = `${STORE_KEY}.moved`;
 
-export interface Published {
-  id: string;
-  at: string;
-}
-
-export interface LibraryPattern extends PatternBody {
-  id: string;
-  section: string;
-  source: string;
-  favorite: boolean;
-  created: string;
-  updated: string;
-  /** Needed to publish; set in the editor. */
-  genre?: GenreId;
-  published?: Published;
+function accountKey(account: string) {
+  return `${STORE_KEY}.account.${account}`;
 }
 
 export interface Prefs {
@@ -38,82 +24,29 @@ export interface Prefs {
 
 type Listener = () => void;
 
-function newId(): string {
-  return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function readPatterns(raw: string): LibraryPattern[] {
+  const data = JSON.parse(raw) as { patterns?: unknown[] };
+  return (data.patterns ?? []).map(sanitizeLibraryPattern).filter((p): p is LibraryPattern => !!p);
 }
 
-function str(v: unknown, max: number): string {
-  return typeof v === "string" ? v.trim().slice(0, max) : "";
-}
-
-function isoOr(v: unknown, dflt: string): string {
-  return typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : dflt;
-}
-
-function cleanPublished(v: unknown): Published | undefined {
-  if (!v || typeof v !== "object") return undefined;
-  const p = v as Record<string, unknown>;
-  if (typeof p.id !== "string" || !p.id) return undefined;
-  return { id: p.id.slice(0, 40), at: isoOr(p.at, new Date().toISOString()) };
-}
-
-/** The genre is the pattern's own; earlier, only the published copy had one. */
-function cleanGenre(r: Record<string, unknown>): GenreId | undefined {
-  if (isGenre(r.genre)) return r.genre;
-  const pub = r.published as Record<string, unknown> | undefined;
-  return pub && isGenre(pub.genre) ? pub.genre : undefined;
-}
-
-export function sanitizeLibraryPattern(raw: unknown): LibraryPattern | null {
-  if (!raw || typeof raw !== "object") return null;
-  const r = raw as Record<string, unknown>;
-  const bars = clampInt(r.bars, 1, MAX_BARS, 1);
-  const now = new Date().toISOString();
-  return {
-    id: typeof r.id === "string" && r.id ? r.id.slice(0, 64) : newId(),
-    name: str(r.name, 120) || "Untitled",
-    section: str(r.section, LIMITS.section),
-    source: str(r.source, LIMITS.source),
-    notes: str(r.notes, LIMITS.libraryNotes),
-    bpm: clampInt(r.bpm, LIMITS.bpmMin, LIMITS.bpmMax, 120),
-    swing: clampInt(r.swing, 0, 100, 0),
-    bars,
-    rows: cleanRows(r.rows, bars),
-    favorite: r.favorite === true,
-    created: isoOr(r.created, now),
-    updated: isoOr(r.updated, now),
-    genre: cleanGenre(r),
-    published: cleanPublished(r.published),
-  };
-}
-
-function examplePattern(): LibraryPattern {
-  const now = new Date().toISOString();
-  const row = (steps: number[]) => {
-    const a = new Array(STEPS).fill(0);
-    for (const s of steps) a[s - 1] = 1;
-    return a;
-  };
-  const rows: Rows = { BD: row([1, 5, 9, 13]), SD: row([5, 13]), CH: row([3, 7, 11, 15]) };
-  return {
-    id: newId(),
-    name: "Example",
-    section: "Examples",
-    source: "",
-    notes: "",
-    bpm: 120,
-    swing: 0,
-    bars: 1,
-    rows,
-    favorite: false,
-    created: now,
-    updated: now,
-  };
+function readPending(v: unknown): Record<string, Pending> {
+  const out: Record<string, Pending> = {};
+  if (!v || typeof v !== "object") return out;
+  for (const [id, raw] of Object.entries(v as Record<string, unknown>)) {
+    const p = raw as Partial<Pending> | null;
+    if (p && typeof p.changed === "number") out[id] = p.deleted ? { changed: p.changed, deleted: true } : { changed: p.changed };
+  }
+  return out;
 }
 
 class LibraryStore {
   private patterns: LibraryPattern[] = [];
   private prefs: Prefs = { filter: "all", sort: "added" };
+  /** Whose library is shown: a signed-in account's, or null for this browser's own. */
+  private account: string | null = null;
+  private rev = 0;
+  private pending: Record<string, Pending> = {};
+  private lastChanged = 0;
   private listeners = new Set<Listener>();
   private loaded = false;
   saveError: string | null = null;
@@ -130,24 +63,45 @@ class LibraryStore {
     } catch {
       /* defaults */
     }
-    const raw = localStorage.getItem(STORE_KEY);
+    this.open(localStorage.getItem(ACCOUNT_KEY));
+  }
+
+  private open(account: string | null) {
+    this.account = account;
+    this.patterns = [];
+    this.rev = 0;
+    this.pending = {};
+    const key = account ? accountKey(account) : STORE_KEY;
+    const raw = localStorage.getItem(key);
     if (raw === null) {
-      this.patterns = [examplePattern()];
-      this.persist();
+      // A new browser starts with an example; a new account starts empty, as this browser's patterns move into it.
+      if (!account) {
+        this.patterns = [examplePattern()];
+        this.persist();
+      }
       return;
     }
     try {
-      const data = JSON.parse(raw) as { patterns?: unknown[] };
-      this.patterns = (data.patterns ?? []).map(sanitizeLibraryPattern).filter((p): p is LibraryPattern => !!p);
+      this.patterns = readPatterns(raw);
+      if (account) {
+        const sync = (JSON.parse(raw) as { sync?: { rev?: unknown; pending?: unknown } }).sync;
+        this.rev = typeof sync?.rev === "number" ? sync.rev : 0;
+        this.pending = readPending(sync?.pending);
+      }
     } catch {
-      localStorage.setItem(`${STORE_KEY}.unreadable`, raw);
+      localStorage.setItem(`${key}.unreadable`, raw);
       this.patterns = [];
     }
   }
 
   private persist(): boolean {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ version: 1, patterns: this.patterns }));
+      if (this.account) {
+        const data = { version: 1, patterns: this.patterns, sync: { rev: this.rev, pending: this.pending } };
+        localStorage.setItem(accountKey(this.account), JSON.stringify(data));
+      } else {
+        localStorage.setItem(STORE_KEY, JSON.stringify({ version: 1, patterns: this.patterns }));
+      }
       this.saveError = null;
       return true;
     } catch (e) {
@@ -159,6 +113,23 @@ class LibraryStore {
   private emit() {
     this.snapshot = null;
     for (const l of this.listeners) l();
+  }
+
+  /** A change of the account's library, to send: later than any before it, even within one millisecond. */
+  private mark(id: string, deleted = false) {
+    if (!this.account) return;
+    this.lastChanged = Math.max(Date.now(), this.lastChanged + 1);
+    this.pending = { ...this.pending, [id]: deleted ? { changed: this.lastChanged, deleted: true } : { changed: this.lastChanged } };
+  }
+
+  private get state(): AccountLibrary {
+    return { patterns: this.patterns, rev: this.rev, pending: this.pending };
+  }
+
+  private set state(lib: AccountLibrary) {
+    this.patterns = lib.patterns;
+    this.rev = lib.rev;
+    this.pending = lib.pending;
   }
 
   subscribe = (l: Listener) => {
@@ -174,6 +145,82 @@ class LibraryStore {
     return this.snapshot;
   };
 
+  /**
+   * Shows the signed-in account's library, into which this browser's own patterns move, or this browser's own when
+   * signed out. The account's copy stays in the browser after signing out, with any changes not yet sent.
+   */
+  setAccount(account: string | null) {
+    this.load();
+    if (account !== this.account) this.open(account);
+    if (account) this.moveOwnIn();
+    try {
+      if (account) localStorage.setItem(ACCOUNT_KEY, account);
+      else localStorage.removeItem(ACCOUNT_KEY);
+    } catch {
+      /* the next load waits for Clerk instead */
+    }
+    this.emit();
+  }
+
+  private moveOwnIn() {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw === null) return;
+    let own: LibraryPattern[];
+    try {
+      own = readPatterns(raw);
+    } catch {
+      return;
+    }
+    if (!own.length) return;
+    const { lib, moved } = moveIn(this.state, own);
+    if (moved) {
+      this.state = lib;
+      if (!this.persist()) return;
+      try {
+        localStorage.setItem(MOVED_KEY, raw);
+      } catch {
+        /* only a spare copy */
+      }
+    }
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({ version: 1, patterns: [] }));
+    } catch {
+      /* moved again on the next load, which changes nothing */
+    }
+  }
+
+  /** The signed-in account whose library is shown, or null for this browser's own. */
+  get shownAccount(): string | null {
+    this.load();
+    return this.account;
+  }
+
+  pendingCount(account: string): number {
+    return account === this.account ? Object.keys(this.pending).length : 0;
+  }
+
+  syncRev(account: string): number {
+    return account === this.account ? this.rev : 0;
+  }
+
+  changesToSend(account: string): LibraryChangeInput[] {
+    return account === this.account ? pendingChanges(this.state) : [];
+  }
+
+  applyRemote(account: string, changes: readonly LibraryChange[], rev: number) {
+    if (account !== this.account || (!changes.length && rev <= this.rev)) return;
+    this.state = applyRemote(this.state, changes, rev);
+    this.persist();
+    if (changes.length) this.emit();
+  }
+
+  settlePushed(account: string, sent: readonly LibraryChangeInput[]) {
+    if (account !== this.account) return;
+    this.state = settlePushed(this.state, sent);
+    this.persist();
+    this.emit();
+  }
+
   get(id: string): LibraryPattern | undefined {
     this.load();
     return this.patterns.find((p) => p.id === id);
@@ -188,6 +235,7 @@ class LibraryStore {
     this.load();
     const i = this.patterns.findIndex((x) => x.id === p.id);
     this.patterns = i >= 0 ? this.patterns.map((x, j) => (j === i ? p : x)) : [...this.patterns, p];
+    this.mark(p.id);
     const ok = this.persist();
     this.emit();
     return ok;
@@ -196,6 +244,7 @@ class LibraryStore {
   remove(id: string) {
     this.load();
     this.patterns = this.patterns.filter((p) => p.id !== id);
+    this.mark(id, true);
     this.persist();
     this.emit();
   }
@@ -235,6 +284,7 @@ class LibraryStore {
         next.push(p);
         added++;
       }
+      this.mark(p.id);
     }
     this.patterns = next;
     this.persist();
