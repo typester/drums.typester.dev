@@ -5,6 +5,7 @@ import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ClerkTokenBridge } from "./lib/account";
+import { LibrarySyncBridge } from "./lib/library-sync";
 import { startAnalytics } from "./lib/analytics";
 import { routeTree } from "./routeTree.gen";
 import "./index.css";
@@ -43,6 +44,7 @@ createRoot(document.getElementById("root")!).render(
     >
       <QueryClientProvider client={queryClient}>
         <ClerkTokenBridge />
+        <LibrarySyncBridge />
         <RouterProvider router={router} />
       </QueryClientProvider>
     </ClerkProvider>

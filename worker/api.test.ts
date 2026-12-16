@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { LibraryPage } from "../src/lib/api-types";
 import { createApp } from "./index";
 
 // A token here is "test:<user id>"; worker/auth.test.ts checks the real Clerk verification.
@@ -59,7 +60,7 @@ async function publishedId(user: string): Promise<string> {
 }
 
 beforeEach(async () => {
-  await env.DB.exec("DELETE FROM likes; DELETE FROM reports; DELETE FROM patterns; DELETE FROM users;");
+  await env.DB.exec("DELETE FROM likes; DELETE FROM reports; DELETE FROM patterns; DELETE FROM users; DELETE FROM library;");
 });
 
 describe("accounts", () => {
@@ -218,5 +219,114 @@ describe("listing", () => {
     const rest = (await (await call("GET", `/api/patterns?sort=popular&cursor=${popular.next}`)).json()) as { items: { likes: number }[] };
     expect([...popular.items, ...rest.items].map((i) => i.likes)).toEqual([...popular.items, ...rest.items].map((i) => i.likes).sort((a, b) => b - a));
     expect(popular.items.length + rest.items.length).toBe(55);
+  });
+});
+
+const DAY_ONE = "2026-12-15T00:00:00.000Z";
+const mine = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  name: "Mine",
+  section: "Book",
+  source: "p. 12",
+  notes: "",
+  bpm: 100,
+  swing: 0,
+  bars: 1,
+  rows: { BD: row([1, 9]) },
+  favorite: false,
+  created: DAY_ONE,
+  updated: DAY_ONE,
+  ...extra,
+});
+const many = (from: number, n: number, changedAt = 1000) =>
+  Array.from({ length: n }, (_, i) => ({ id: `p${from + i}`, changedAt, pattern: mine(`p${from + i}`) }));
+
+function push(user: string, changes: unknown[]) {
+  return call("POST", "/api/library", { body: { changes }, headers: as(user) });
+}
+
+async function pull(user: string, since = 0): Promise<LibraryPage> {
+  const res = await call("GET", `/api/library?since=${since}`, { headers: as(user) });
+  expect(res.status).toBe(200);
+  return (await res.json()) as LibraryPage;
+}
+
+describe("library", () => {
+  it("needs an account", async () => {
+    expect((await call("GET", "/api/library")).status).toBe(401);
+    expect((await call("POST", "/api/library", { body: { changes: [] } })).status).toBe(401);
+  });
+
+  it("keeps an account's patterns for that account alone", async () => {
+    const user = newUser();
+    expect((await push(user, [{ id: "a", changedAt: 1000, pattern: mine("a") }])).status).toBe(204);
+    const page = await pull(user);
+    expect(page.more).toBe(false);
+    expect(page.changes).toEqual([
+      { id: "a", changedAt: 1000, rev: page.rev, pattern: expect.objectContaining({ name: "Mine", section: "Book", source: "p. 12" }) },
+    ]);
+    expect((await pull(newUser())).changes).toEqual([]);
+  });
+
+  it("keeps the later change of a pattern, whichever browser sent it first", async () => {
+    const user = newUser();
+    await push(user, [{ id: "a", changedAt: 2000, pattern: mine("a", { name: "Later" }) }]);
+    await push(user, [{ id: "a", changedAt: 1000, pattern: mine("a", { name: "Earlier" }) }]);
+    expect((await pull(user)).changes.map((ch) => ch.pattern?.name)).toEqual(["Later"]);
+    await push(user, [{ id: "a", changedAt: 3000, deleted: true }]);
+    await push(user, [{ id: "a", changedAt: 2500, pattern: mine("a", { name: "Stale" }) }]);
+    const page = await pull(user);
+    expect(page.changes).toEqual([{ id: "a", pattern: null, changedAt: 3000, rev: page.rev }]);
+  });
+
+  it("returns what changed after the rev asked from, five hundred at a time", async () => {
+    const user = newUser();
+    for (let b = 0; b < 6; b++) expect((await push(user, many(b * 100, 100))).status).toBe(204);
+    const first = await pull(user);
+    expect(first.changes).toHaveLength(500);
+    expect(first.more).toBe(true);
+    const second = await pull(user, first.rev);
+    expect(second.changes).toHaveLength(100);
+    expect(second.more).toBe(false);
+    expect(await pull(user, second.rev)).toEqual({ changes: [], rev: second.rev, more: false });
+    await push(user, [{ id: "p3", changedAt: 2000, pattern: mine("p3", { name: "Changed" }) }]);
+    expect((await pull(user, second.rev)).changes.map((ch) => [ch.id, ch.pattern?.name])).toEqual([["p3", "Changed"]]);
+  });
+
+  it("counts a time ahead of the Worker's clock as now", async () => {
+    const user = newUser();
+    const before = Date.now();
+    await push(user, [{ id: "a", changedAt: before + 3_600_000, pattern: mine("a") }]);
+    const [ch] = (await pull(user)).changes;
+    expect(ch.changedAt).toBeGreaterThanOrEqual(before);
+    expect(ch.changedAt).toBeLessThan(before + 60_000);
+  });
+
+  it("tidies a pattern as the browser does, and refuses changes it can't read", async () => {
+    const user = newUser();
+    const odd = { id: "other", name: "x".repeat(500), bpm: 9999, rows: { BD: [1, 7, 0] }, notes: 5 };
+    await push(user, [{ id: "a", changedAt: 1, pattern: odd }]);
+    const [ch] = (await pull(user)).changes;
+    expect(ch.pattern).toMatchObject({ id: "a", name: "x".repeat(120), bpm: 300, notes: "" });
+    expect(ch.pattern?.rows.BD?.slice(0, 3)).toEqual([1, 0, 0]);
+    const bad = [
+      { changes: [{ id: "a", changedAt: 1 }] },
+      { changes: [{ id: "", changedAt: 1, deleted: true }] },
+      { changes: [{ id: "a", changedAt: -1, deleted: true }] },
+      { changes: Array.from({ length: 101 }, (_, i) => ({ id: `x${i}`, changedAt: 1, deleted: true })) },
+      { nothing: true },
+    ];
+    for (const body of bad) expect((await call("POST", "/api/library", { body, headers: as(user) })).status).toBe(400);
+  });
+
+  it("stops at two thousand patterns, and takes deletions sent with new ones", async () => {
+    const user = newUser();
+    for (let b = 0; b < 20; b++) expect((await push(user, many(b * 100, 100, 1))).status).toBe(204);
+    expect((await push(user, [{ id: "new", changedAt: 2, pattern: mine("new") }])).status).toBe(409);
+    const room = [
+      { id: "p0", changedAt: 2, deleted: true },
+      { id: "new", changedAt: 2, pattern: mine("new") },
+    ];
+    expect((await push(user, room)).status).toBe(204);
   });
 });

@@ -57,5 +57,24 @@ export const reports = sqliteTable(
   (t) => [primaryKey({ columns: [t.patternId, t.reporterHash] })],
 );
 
+/**
+ * A signed-in account's library, one row per pattern. `data` is the library pattern's JSON, empty once deleted (the
+ * row stays, so other browsers learn of the delete). `changed_at` is when the browser made the change: the later
+ * change wins. `rev` counts the account's changes, so a browser asks only for what came after the last it saw.
+ */
+export const library = sqliteTable(
+  "library",
+  {
+    userId: text("user_id").notNull(),
+    id: text("id").notNull(),
+    data: text("data").notNull().default(""),
+    deleted: integer("deleted").notNull().default(0),
+    changedAt: integer("changed_at").notNull(),
+    rev: integer("rev").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.id] }), index("library_user_rev").on(t.userId, t.rev)],
+);
+
 export type PatternRow = typeof patterns.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
+export type LibraryRow = typeof library.$inferSelect;

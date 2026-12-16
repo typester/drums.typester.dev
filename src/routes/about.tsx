@@ -20,8 +20,10 @@ function About() {
         <Link to="/library" className="text-foreground underline">
           My library
         </Link>{" "}
-        keeps your patterns in this browser only. Nothing in it leaves the browser unless you publish it. Export writes them
-        all to a file you can import again, here or in another browser.
+        keeps your patterns in this browser. Sign in, and it is kept with your account too: the same library in every browser
+        where you sign in, seen by you alone. Signing in brings the patterns this browser already has into it. Nothing in
+        your library is public unless you publish it. Export writes them all to a file you can import again, here or in
+        another browser.
       </p>
 
       <h2 className="mt-8 text-lg font-semibold">Publishing</h2>
@@ -38,14 +40,14 @@ function About() {
           Publishing needs an account: sign in with your email. The name you choose for this site is shown with your
           patterns; you can change it from your account menu, and only one person can have a name.
         </li>
-        <li>Browsing, playing, liking and your library need no account.</li>
+        <li>Browsing, playing and liking need no account, nor does a library kept in one browser.</li>
         <li>Anyone can report a pattern; after a few reports it is hidden until it is looked at.</li>
       </ul>
 
       <h2 className="mt-8 text-lg font-semibold">Privacy</h2>
       <p className="mt-2 text-muted-foreground">
-        Accounts are handled by Clerk, which keeps your email address for signing in; this site keeps only your account's id
-        and the name you choose. For likes and reports it keeps a salted hash of your IP address, to stop double votes, never
+        Accounts are handled by Clerk, which keeps your email address for signing in; this site keeps your account's id,
+        the name you choose and, once you sign in, your library. For likes and reports it keeps a salted hash of your IP address, to stop double votes, never
         the address itself. Page views are counted without cookies, by path only.
       </p>
 
