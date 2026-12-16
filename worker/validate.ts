@@ -31,8 +31,9 @@ const notes = z
 
 export const patternInput = z
   .object({
-    name: text("The name", 1, LIMITS.name),
-    genre: z.enum(GENRE_IDS as [string, ...string[]], { error: "Pick a genre" }),
+    // A pattern may be published without a name, and without a genre, as Other.
+    name: text("The name", 0, LIMITS.name),
+    genre: z.enum(GENRE_IDS as [string, ...string[]], { error: "Pick a genre" }).default("other"),
     notes,
     bpm: z.number().int().min(LIMITS.bpmMin).max(LIMITS.bpmMax),
     swing: z.number().int().min(0).max(100),

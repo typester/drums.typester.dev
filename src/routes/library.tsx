@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { LibraryCard } from "@/components/pattern-cards";
 import { PatternEditor } from "@/components/pattern-editor";
 import { LIBRARY_MAX } from "@/lib/library-pattern";
+import { shownName } from "@/lib/pattern";
 import { type LibraryPattern, library, useLibrary } from "@/lib/library-store";
 import { type SyncStatus, useLibrarySync } from "@/lib/library-sync";
 import { useTitle } from "@/lib/use-title";
@@ -86,12 +87,12 @@ function Library() {
       if (activeFilter === "fav" && !p.favorite) return false;
       if (activeFilter === "public" && !p.published) return false;
       if (activeFilter.startsWith("sec:") && sectionOf(p) !== activeFilter.slice(4)) return false;
-      if (q && !`${p.name} ${p.section} ${p.source} ${p.notes}`.toLowerCase().includes(q)) return false;
+      if (q && !`${shownName(p.name)} ${p.section} ${p.source} ${p.notes}`.toLowerCase().includes(q)) return false;
       return true;
     })
     .sort((a, b) =>
       prefs.sort === "name"
-        ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+        ? shownName(a.name).localeCompare(shownName(b.name), undefined, { numeric: true, sensitivity: "base" })
         : a.created.localeCompare(b.created),
     );
   const groups = new Map<string, LibraryPattern[]>();

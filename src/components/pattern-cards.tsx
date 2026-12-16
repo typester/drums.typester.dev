@@ -6,6 +6,7 @@ import { PlayButton } from "@/components/play-button";
 import type { PublicPattern } from "@/lib/api-types";
 import { genreLabel } from "@/lib/genres";
 import type { LibraryPattern } from "@/lib/library-store";
+import { shownName } from "@/lib/pattern";
 import { usePlayhead } from "@/lib/player";
 import { cn } from "@/lib/utils";
 
@@ -39,7 +40,7 @@ export function PublicCard({ p, liked }: { p: PublicPattern; liked: boolean }) {
         />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="truncate font-semibold">{p.name}</span>
+            <span className={cn("truncate font-semibold", !p.name && "text-muted-foreground")}>{shownName(p.name)}</span>
           </div>
           <Meta bpm={p.bpm} swing={p.swing} bars={p.bars}>
             <span>by {p.author}</span>
@@ -79,7 +80,7 @@ export function LibraryCard({ p, onOpen, onToggleFavorite }: { p: LibraryPattern
         <PlayButton source={source} get={() => p} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate font-semibold">{p.name}</span>
+            <span className={cn("truncate font-semibold", !p.name && "text-muted-foreground")}>{shownName(p.name)}</span>
             {p.published && (
               <GlobeIcon aria-label="Public" className="size-3.5 shrink-0 text-primary" />
             )}

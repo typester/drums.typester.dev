@@ -123,6 +123,14 @@ describe("publishing", () => {
     expect(await (await call("GET", `/api/patterns/${id}`)).json()).toMatchObject({ author: "newname" });
   });
 
+  it("publishes without a name, and without a genre as Other", async () => {
+    const user = await publisher("nameless");
+    const res = await call("POST", "/api/patterns", { body: { ...body, name: "", genre: undefined }, headers: as(user) });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    expect(await (await call("GET", `/api/patterns/${id}`)).json()).toMatchObject({ name: "", genre: "other", author: "nameless" });
+  });
+
   it("refuses a link, no hits or an unknown genre", async () => {
     const user = await publisher("careful");
     expect((await publish(user, { name: "go to www.example.com" })).status).toBe(400);
