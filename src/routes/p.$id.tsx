@@ -15,7 +15,7 @@ import { SkiffKeys } from "@/components/skiff-keys";
 import { ApiRequestError, getPattern, reportPattern, setLike, unpublishPattern } from "@/lib/api";
 import { genreLabel } from "@/lib/genres";
 import { library } from "@/lib/library-store";
-import { fullRows } from "@/lib/pattern";
+import { fullRows, shownName } from "@/lib/pattern";
 import { usePlayhead } from "@/lib/player";
 import { setLiked, setReported, useVotes } from "@/lib/votes";
 import { useTitle } from "@/lib/use-title";
@@ -39,7 +39,7 @@ function PatternPage() {
   const key = ["pattern", id, isLoaded ? (userId ?? null) : "loading"];
   const query = useQuery({ queryKey: key, queryFn: () => getPattern(id), retry: (n, e) => !(e instanceof ApiRequestError && e.status === 404) && n < 2 });
   const mine = query.data?.mine ?? false;
-  useTitle(query.data?.name ?? null);
+  useTitle(query.data ? shownName(query.data.name) : null);
 
   const like = useMutation({
     mutationFn: (on: boolean) => setLike(id, on),
@@ -140,7 +140,7 @@ function PatternPage() {
 
       <div className="mt-4 flex flex-wrap items-start gap-4">
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold tracking-tight break-words">{p.name}</h1>
+          <h1 className={cn("text-2xl font-semibold tracking-tight break-words", !p.name && "text-muted-foreground")}>{shownName(p.name)}</h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
             <Badge variant="secondary">{genreLabel(p.genre)}</Badge>
             <span>{p.bpm} BPM</span>

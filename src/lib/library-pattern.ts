@@ -1,5 +1,5 @@
 import { type GenreId, isGenre } from "./genres";
-import { type PatternBody, type Rows, LIMITS, MAX_BARS, STEPS, clampInt, cleanRows, sparseRows } from "./pattern";
+import { type PatternBody, type Rows, LIMITS, MAX_BARS, STEPS, UNTITLED, clampInt, cleanRows, sparseRows } from "./pattern";
 
 /** A signed-in account keeps at most this many patterns in its library. */
 export const LIBRARY_MAX = 2000;
@@ -60,7 +60,8 @@ export function sanitizeLibraryPattern(raw: unknown): LibraryPattern | null {
   const now = new Date().toISOString();
   return {
     id: typeof r.id === "string" && r.id ? r.id.slice(0, 64) : newId(),
-    name: str(r.name, 120) || "Untitled",
+    // Earlier versions saved a missing name as "Untitled": that reads as no name now.
+    name: str(r.name, 120) === UNTITLED ? "" : str(r.name, 120),
     section: str(r.section, LIMITS.section),
     source: str(r.source, LIMITS.source),
     notes: str(r.notes, LIMITS.libraryNotes),

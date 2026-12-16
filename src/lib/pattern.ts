@@ -127,6 +127,13 @@ export function containsUrl(s: string): boolean {
   return URL_RE.test(s);
 }
 
+/** A pattern may have no name; this is what shows in its place. */
+export const UNTITLED = "Untitled";
+
+export function shownName(name: string): string {
+  return name || UNTITLED;
+}
+
 export function oneLine(s: unknown, max: number): string {
   return typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "";
 }

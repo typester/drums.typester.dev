@@ -42,6 +42,7 @@ import {
   clampInt,
   fullRows,
   hasHits,
+  shownName,
   sparseRows,
 } from "@/lib/pattern";
 import { player, usePlayhead } from "@/lib/player";
@@ -66,7 +67,7 @@ const SOURCE = "editor";
 
 function toDraft(p: LibraryPattern): Draft {
   return {
-    name: p.name === "Untitled" && !p.created ? "" : p.name,
+    name: p.name,
     genre: p.genre ?? "",
     section: p.section,
     source: p.source,
@@ -190,7 +191,7 @@ export function PatternEditor({
     const now = new Date().toISOString();
     return {
       ...saved,
-      name: draft.name.trim() || "Untitled",
+      name: draft.name.trim(),
       genre: draft.genre || undefined,
       section: draft.section.trim(),
       source: draft.source.trim(),
@@ -236,7 +237,7 @@ export function PatternEditor({
     const copy: LibraryPattern = {
       ...b,
       id: library.newId(),
-      name: b.name === saved.name ? `${b.name} copy` : b.name,
+      name: b.name && b.name === saved.name ? `${b.name} copy` : b.name,
       favorite: false,
       published: undefined,
       created: now,
@@ -283,10 +284,6 @@ export function PatternEditor({
   async function onPublicChange(on: boolean) {
     if (!on) {
       setConfirm("unpublish");
-      return;
-    }
-    if (!draftRef.current.genre) {
-      toast.error("Pick a genre first");
       return;
     }
     const p = await save();
@@ -554,7 +551,7 @@ export function PatternEditor({
             <AlertDialogHeader>
               <AlertDialogTitle>
                 {confirm === "discard" && "Discard your changes?"}
-                {confirm === "delete" && `Delete "${saved.name}"?`}
+                {confirm === "delete" && `Delete "${shownName(saved.name)}"?`}
                 {confirm === "unpublish" && "Unpublish this pattern?"}
                 {confirm === "shrink" && `Remove the hits after step ${(pendingBars ?? 1) * STEPS}?`}
               </AlertDialogTitle>
