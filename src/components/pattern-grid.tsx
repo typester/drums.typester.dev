@@ -24,7 +24,7 @@ interface Props {
   rows: FullRows;
   bars: number;
   playStep?: number;
-  /** Editable when given: called for each cell a click or a drag changes. */
+  /** Editable when given: called for each cell a click or a mouse drag changes; a finger only taps, so it can scroll. */
   onPaint?: (key: InstrumentKey, i: number, value: Cell) => void;
   onPaintEnd?: () => void;
   tool?: Tool;
@@ -48,6 +48,7 @@ export function PatternGrid({ rows, bars, playStep = -1, onPaint, onPaintEnd, to
   const n = bars * STEPS;
   const editable = !!onPaint;
   const drag = useRef<{ clear: boolean } | null>(null);
+  const touched = useRef(false);
   const shown = allRows ? INSTRUMENTS : INSTRUMENTS.filter((i) => hasHits(rows[i.key]));
   const sz = sizes(!editable);
 
@@ -66,18 +67,36 @@ export function PatternGrid({ rows, bars, playStep = -1, onPaint, onPaintEnd, to
     };
   }, [editable, onPaintEnd]);
 
-  function onDown(e: React.PointerEvent<HTMLDivElement>) {
-    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-cell]");
-    if (!el || !onPaint) return;
-    e.preventDefault();
-    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-    const key = el.dataset.inst as InstrumentKey;
-    const i = Number(el.dataset.i);
+  function cellAt(target: EventTarget) {
+    const el = (target as HTMLElement).closest<HTMLElement>("[data-cell]");
+    return el ? { el, key: el.dataset.inst as InstrumentKey, i: Number(el.dataset.i) } : null;
+  }
+
+  function toggle(key: InstrumentKey, i: number) {
     const cur = rows[key][i];
     const target = toolTarget(tool, cur);
     const next = cur === target ? 0 : target;
-    drag.current = { clear: next === 0 };
-    onPaint(key, i, next);
+    onPaint?.(key, i, next);
+    return next;
+  }
+
+  function onDown(e: React.PointerEvent<HTMLDivElement>) {
+    // A finger waits for the click, which the browser sends only for a tap: a swipe scrolls instead of painting.
+    touched.current = e.pointerType === "touch";
+    if (touched.current) return;
+    const cell = cellAt(e.target);
+    if (!cell || !onPaint) return;
+    e.preventDefault();
+    if (cell.el.hasPointerCapture(e.pointerId)) cell.el.releasePointerCapture(e.pointerId);
+    drag.current = { clear: toggle(cell.key, cell.i) === 0 };
+  }
+
+  function onTap(e: React.MouseEvent<HTMLDivElement>) {
+    if (!touched.current) return;
+    const cell = cellAt(e.target);
+    if (!cell) return;
+    toggle(cell.key, cell.i);
+    onPaintEnd?.();
   }
 
   function onOver(e: React.PointerEvent<HTMLDivElement>) {
@@ -96,6 +115,7 @@ export function PatternGrid({ rows, bars, playStep = -1, onPaint, onPaintEnd, to
         className={cn("inline-flex min-w-full flex-col gap-1 select-none", editable ? "p-3" : "p-2.5 sm:p-3")}
         onPointerDown={editable ? onDown : undefined}
         onPointerOver={editable ? onOver : undefined}
+        onClick={editable ? onTap : undefined}
       >
         <div className="flex items-center gap-[3px]">
           <span className={cn(sz.label, "shrink-0")} />
@@ -148,7 +168,7 @@ export function PatternGrid({ rows, bars, playStep = -1, onPaint, onPaintEnd, to
                       sz.cell,
                       "grid shrink-0 place-items-center font-mono text-[9px] font-bold text-black/75",
                       i % 4 === 0 ? "bg-cell-beat" : "bg-cell",
-                      editable && "cursor-pointer touch-none hover:bg-cell-hover",
+                      editable && "cursor-pointer touch-manipulation hover:bg-cell-hover",
                       c !== 0 && "bg-(--c) opacity-75 hover:bg-(--c)",
                       cellLevel(c) === 2 && "opacity-100 shadow-[inset_0_0_0_2px_rgba(255,255,255,0.8)]",
                       isMuted && c !== 0 && "opacity-25",

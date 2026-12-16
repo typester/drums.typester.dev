@@ -190,11 +190,11 @@ function Library() {
           </Select>
           <Button variant="outline" onClick={() => fileRef.current?.click()}>
             <UploadIcon />
-            Import
+            <span className="max-sm:sr-only">Import</span>
           </Button>
           <Button variant="outline" onClick={exportAll} disabled={!patterns.length}>
             <DownloadIcon />
-            Export
+            <span className="max-sm:sr-only">Export</span>
           </Button>
           <Button onClick={newPattern}>
             <PlusIcon />
